@@ -8,7 +8,9 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    pre { white-space: pre-wrap; font: inherit; margin: .25rem 0 0; }
+    #result { margin-top: 1rem; }
+    .warning { padding: .5rem .75rem; border-left: 4px solid #b45309; background: #fef3c7; color: #451a03; }
   </style>
 </head>
 <body>
@@ -18,18 +20,57 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <div id="result" aria-live="polite"></div>
   <script type="module">
+    const TOPIC_LABELS = { delivery: "Доставка", pricing: "Цена", other: "Другое" };
     const form = document.querySelector("form");
+    const button = form.querySelector("button");
     const result = document.querySelector("#result");
+
+    function showWarning(message) {
+      const box = document.createElement("div");
+      box.className = "warning";
+      box.textContent = message;
+      result.replaceChildren(box);
+    }
+
+    function showReady({ topic, draft }) {
+      const topicLine = document.createElement("p");
+      const topicName = document.createElement("strong");
+      topicName.textContent = TOPIC_LABELS[topic] ?? topic;
+      topicLine.append("Тема: ", topicName);
+      const label = document.createElement("div");
+      label.textContent = "Черновик ответа (проверьте перед отправкой):";
+      const draftBox = document.createElement("pre");
+      draftBox.textContent = draft;
+      result.replaceChildren(topicLine, label, draftBox);
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      result.replaceChildren(); // предыдущий результат не должен остаться на экране
+      button.disabled = true;
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: document.querySelector("#message").value }),
+        });
+        const body = await reply.json().catch(() => null);
+        if (reply.status === 400 && body?.status === "invalid_input") {
+          showWarning("Введите текст заявки.");
+        } else if (reply.ok && body?.status === "ready") {
+          showReady(body);
+        } else if (reply.ok && body?.status === "manual_review") {
+          showWarning("ИИ не смог разобрать заявку. Прочитайте её и ответьте клиенту вручную.");
+        } else {
+          showWarning("Сервис временно недоступен. Разберите заявку вручную.");
+        }
+      } catch {
+        showWarning("Не удалось связаться с сервером. Разберите заявку вручную.");
+      } finally {
+        button.disabled = false;
+      }
     });
   </script>
 </body>
